@@ -16,9 +16,13 @@ BarWidget {
   property bool available: false
   property var containers: []
   property bool popupOpen: false
-  property bool showStatus: setting("showStatus", false) === true
+  property bool refreshPending: false
+  // -1 until a key or the pointer picks a row, so opening the card marks nothing.
+  property int selectedIndex: -1
 
-  readonly property bool countsShown: showStatus && available
+  readonly property bool showStatus: setting("showStatus", false) === true
+  // A row of numbers doesn't fit across a vertical bar; the tooltip still has them.
+  readonly property bool countsShown: showStatus && available && !vertical
 
   // Each container lands in exactly one count; restarting is split out of failing.
   readonly property int restartingCount: containers.filter(c => c.state === "restarting").length
@@ -35,12 +39,48 @@ BarWidget {
     .arg(Commons.I18n.formatNumber(issueCount))
     .arg(Commons.I18n.formatNumber(stoppedCount))
 
+  // open, close and opened let `omarchy-shell shell toggle krux.docker` drive the card from a hotkey.
+  readonly property bool opened: popupOpen
+
+  function open() {
+    refresh()
+    selectedIndex = -1
+    popupOpen = true
+  }
+
   function close() { popupOpen = false }
 
-  // Set locally for an instant response; shell.json keeps it across restarts.
+  function toggle() {
+    if (popupOpen) close()
+    else open()
+  }
+
+  // Written inline the way the clock saves its format, so every bar on every monitor follows.
   function setShowStatus(on) {
-    showStatus = on
-    root.bar.run("omarchy bar set krux.docker showStatus " + (on ? "true" : "false") + " --json")
+    var entry = { id: root.moduleName }
+    for (var key in root.settings) if (key !== "id") entry[key] = root.settings[key]
+    entry.showStatus = on
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function moveSelection(step) {
+    if (containers.length === 0) return
+    if (selectedIndex < 0) selectedIndex = step > 0 ? 0 : containers.length - 1
+    else selectedIndex = Math.max(0, Math.min(containers.length - 1, selectedIndex + step))
+    ensureVisible(selectedIndex)
+  }
+
+  function ensureVisible(index) {
+    var row = rows.itemAt(index)
+    if (!row) return
+    if (row.y < list.contentY) list.contentY = row.y
+    else if (row.y + row.height > list.contentY + list.height) list.contentY = row.y + row.height - list.height
+  }
+
+  function openSelected() {
+    if (selectedIndex >= 0 && selectedIndex < containers.length) openLogs(containers[selectedIndex].name)
   }
 
   // Docker names are [a-zA-Z0-9][a-zA-Z0-9_.-]*; anything else never reaches a shell.
@@ -51,7 +91,7 @@ BarWidget {
     }
     // A stopped container's log ends at once, so hold the window until a key is pressed.
     var script = 'docker logs -f --tail 200 "$1"; echo; read -rsn1 -p "Press any key to close"'
-    root.close()
+    close()
     root.bar.run("omarchy-launch-tui --title=" + Util.shellQuote(name) + " bash -c "
       + Util.shellQuote(script) + " _ " + Util.shellQuote(name))
   }
@@ -68,6 +108,7 @@ BarWidget {
 
   onShowStatusChanged: syncEvents()
   Component.onCompleted: syncEvents()
+  onContainersChanged: if (selectedIndex >= containers.length) selectedIndex = containers.length - 1
 
   function applyThemeColors(raw) {
     var match = /^\s*(?:green|color2)\s*=\s*["']?(#[0-9A-Fa-f]{6})/m.exec(String(raw || ""))
@@ -81,8 +122,10 @@ BarWidget {
       || (exited !== null && exited[1] !== "0")
   }
 
+  // A refresh asked for mid-listing would otherwise be lost and leave the counts stale.
   function refresh() {
-    if (!listProc.running) listProc.running = true
+    if (listProc.running) refreshPending = true
+    else listProc.running = true
   }
 
   function parseListing(output) {
@@ -115,16 +158,28 @@ BarWidget {
       if (exitCode !== 0) {
         console.warn("krux.docker: docker ps exited with", exitCode)
         root.containers = []
-        return
+      } else {
+        root.parseListing(listOut.text)
       }
-      root.parseListing(listOut.text)
+      if (root.refreshPending) {
+        root.refreshPending = false
+        // Deferred: the process still reports running while it signals exit.
+        Qt.callLater(root.refresh)
+      }
     }
   }
 
-  // Docker pushes container changes as events, so the widget reacts without polling.
+  // Docker pushes container changes as events, so the widget reacts without polling. Only
+  // lifecycle and health changes are asked for: health checks alone emit exec_* events
+  // every few seconds, none of which change a count.
   Process {
     id: eventsProc
-    command: ["docker", "events", "--filter", "type=container", "--format", "{{.Action}}"]
+    command: ["docker", "events", "--filter", "type=container",
+      "--filter", "event=create", "--filter", "event=start", "--filter", "event=restart",
+      "--filter", "event=stop", "--filter", "event=die", "--filter", "event=kill",
+      "--filter", "event=pause", "--filter", "event=unpause", "--filter", "event=destroy",
+      "--filter", "event=rename", "--filter", "event=health_status",
+      "--format", "{{.Action}}"]
     stdout: SplitParser {
       onRead: debounce.restart()
     }
@@ -149,10 +204,13 @@ BarWidget {
     }
   }
 
-  // A theme switch repoints the current theme, which the shell signals by recoloring.
+  // A theme switch replaces the theme folder and pushes its palette to the shell; any
+  // palette color changing is the signal to read the new colors.toml.
   Connections {
     target: Commons.Color
     function onForegroundChanged() { themeColors.reload() }
+    function onBackgroundChanged() { themeColors.reload() }
+    function onAccentChanged() { themeColors.reload() }
   }
 
   // Bursts of events (compose up/down) collapse into one listing.
@@ -167,6 +225,14 @@ BarWidget {
     id: retry
     interval: 30000
     onTriggered: if (root.showStatus) eventsProc.running = true
+  }
+
+  ShellIpc {
+    target: "krux.docker"
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function toggle(): void { root.toggle() }
   }
 
   WidgetButton {
@@ -185,8 +251,7 @@ BarWidget {
         root.bar.run("omarchy-launch-tui lazydocker")
         return
       }
-      if (!root.popupOpen) root.refresh()
-      root.popupOpen = !root.popupOpen
+      root.toggle()
     }
   }
 
@@ -248,120 +313,145 @@ BarWidget {
     elide: Text.ElideRight
   }
 
-  PopupCard {
-    id: popup
-    anchorItem: root
-    bar: root.bar
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
     owner: root
+    bar: root.bar
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
-    contentHeight: popup.fittedContentHeight(column.implicitHeight)
+    focusTarget: keys
+    contentWidth: panel.fittedContentWidth(Style.space(420))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight)
 
-    Flickable {
+    PanelKeyCatcher {
+      id: keys
       anchors.fill: parent
-      contentHeight: column.implicitHeight
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
+      onMoveRequested: function(dx, dy) { if (dy !== 0) root.moveSelection(dy) }
+      onActivateRequested: root.openSelected()
+      onCloseRequested: root.close()
+      onTextKey: function(t) { if (t === "s" || t === "S") root.setShowStatus(!root.showStatus) }
 
-      Column {
-        id: column
-        width: parent.width
-        spacing: Style.space(6)
+      Flickable {
+        id: list
+        anchors.fill: parent
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
 
-        PlainText {
+        Column {
+          id: column
           width: parent.width
-          text: strings.t("title")
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-        }
-
-        // A compact row: the stock Toggle is sized for full panels and dwarfs this card.
-        Item {
-          width: parent.width
-          height: Math.max(toggleLabel.implicitHeight, toggleSwitch.implicitHeight)
+          spacing: Style.space(6)
 
           PlainText {
-            id: toggleLabel
-            anchors.left: parent.left
-            anchors.right: toggleSwitch.left
-            anchors.rightMargin: Style.space(8)
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("showStatus")
+            width: parent.width
+            text: strings.t("title")
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
           }
-          ToggleSwitch {
-            id: toggleSwitch
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            trackHeight: Style.space(16)
-            cursorRing: false
-            checked: root.showStatus
-            onToggled: root.setShowStatus(!root.showStatus)
-          }
-        }
 
-        PlainText {
-          width: parent.width
-          opacity: 0.7
-          text: !root.available ? strings.t("unavailable")
-            : root.containers.length === 0 ? strings.t("empty")
-            : root.summaryText
-        }
+          // A compact row: the stock Toggle is sized for full panels and dwarfs this card.
+          Item {
+            width: parent.width
+            height: Math.max(toggleLabel.implicitHeight, toggleSwitch.implicitHeight)
 
-        Repeater {
-          model: root.containers
-
-          delegate: Item {
-            required property var modelData
-            width: column.width
-            height: rowContent.implicitHeight + Style.space(6)
-
-            Rectangle {
-              anchors.fill: parent
-              anchors.leftMargin: -Style.space(4)
-              anchors.rightMargin: -Style.space(4)
-              radius: Style.cornerRadius > 0 ? Style.space(4) : 0
-              color: Qt.alpha(Commons.Color.popups.text, 0.1)
-              visible: rowMouse.containsMouse
-            }
-
-            Row {
-              id: rowContent
+            PlainText {
+              id: toggleLabel
+              anchors.left: parent.left
+              anchors.right: toggleSwitch.left
+              anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
-              width: parent.width
-              spacing: Style.space(8)
+              text: strings.t("showStatus")
+            }
+            ToggleSwitch {
+              id: toggleSwitch
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              trackHeight: Style.space(16)
+              cursorRing: false
+              checked: root.showStatus
+              onToggled: root.setShowStatus(!root.showStatus)
+            }
+          }
+
+          PlainText {
+            width: parent.width
+            opacity: 0.7
+            elide: Text.ElideNone
+            wrapMode: Text.Wrap
+            text: !root.available ? strings.t("unavailable")
+              : root.containers.length === 0 ? strings.t("empty")
+              : root.summaryText
+          }
+
+          Repeater {
+            id: rows
+            model: root.containers
+
+            delegate: Item {
+              required property var modelData
+              required property int index
+              readonly property bool selected: index === root.selectedIndex
+              width: column.width
+              height: rowContent.implicitHeight + Style.space(6)
 
               Rectangle {
+                anchors.fill: parent
+                anchors.leftMargin: -Style.space(4)
+                anchors.rightMargin: -Style.space(4)
+                radius: Style.cornerRadius > 0 ? Style.space(4) : 0
+                color: Qt.alpha(Commons.Color.popups.text, 0.1)
+                visible: parent.selected
+              }
+
+              Row {
+                id: rowContent
                 anchors.verticalCenter: parent.verticalCenter
-                width: Style.space(8)
-                height: width
-                radius: width / 2
-                color: modelData.state === "restarting" ? Commons.Color.warning
-                  : root.isProblem(modelData) ? Commons.Color.urgent
-                  : modelData.state === "running" ? root.upColor
-                  : Commons.Color.muted
+                width: parent.width
+                spacing: Style.space(8)
+
+                Rectangle {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Style.space(8)
+                  height: width
+                  radius: width / 2
+                  color: modelData.state === "restarting" ? Commons.Color.warning
+                    : root.isProblem(modelData) ? Commons.Color.urgent
+                    : modelData.state === "running" ? root.upColor
+                    : Commons.Color.muted
+                }
+
+                PlainText {
+                  width: parent.width * 0.45
+                  text: modelData.name
+                  opacity: modelData.state === "running" || selected ? 1 : 0.6
+                }
+
+                PlainText {
+                  width: parent.width - x
+                  text: modelData.status
+                  opacity: 0.6
+                  horizontalAlignment: Text.AlignRight
+                }
               }
 
-              PlainText {
-                width: parent.width * 0.5
-                text: modelData.name
-                opacity: modelData.state === "running" || rowMouse.containsMouse ? 1 : 0.6
-              }
-
-              PlainText {
-                width: parent.width * 0.5 - Style.space(16)
-                text: modelData.status
-                opacity: 0.6
-                horizontalAlignment: Text.AlignRight
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                // Movement, not containment: a list scrolled by j/k under a resting
+                // pointer must not have its selection pulled back to that row.
+                onPositionChanged: root.selectedIndex = index
+                onClicked: root.openLogs(modelData.name)
               }
             }
+          }
 
-            MouseArea {
-              id: rowMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.openLogs(modelData.name)
-            }
+          PlainText {
+            width: parent.width
+            opacity: 0.45
+            font.pixelSize: Style.font.caption
+            text: strings.t("keys")
           }
         }
       }
