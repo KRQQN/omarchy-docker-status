@@ -1,0 +1,7 @@
+{
+  "title": "Docker",
+  "summary": "%1 up · %2 restarting · %3 failing · %4 stopped",
+  "empty": "No containers",
+  "unavailable": "Docker is not reachable",
+  "showStatus": "Show status in bar"
+}

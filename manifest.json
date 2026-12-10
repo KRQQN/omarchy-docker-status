@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "krux.docker",
+  "name": "Docker",
+  "version": "1.0.0",
+  "author": "krux",
+  "description": "Shows Docker container status in the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "Docker", "description": "Shows Docker container status in the bar", "category": "System", "allowMultiple": false, "defaultSection": "right" }
+}
