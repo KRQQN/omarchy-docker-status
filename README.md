@@ -11,7 +11,7 @@ A bar widget for the [Omarchy](https://omarchy.org) shell that shows your Docker
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/<you>/krux.docker.git --enable
+omarchy plugin add https://github.com/KRQQN/krux.docker.git --enable
 ```
 
 ## Hotkey
