@@ -6,7 +6,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "krux.docker"
+  moduleName: "krqqn.docker-status"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -39,7 +39,7 @@ BarWidget {
     .arg(Commons.I18n.formatNumber(issueCount))
     .arg(Commons.I18n.formatNumber(stoppedCount))
 
-  // open, close and opened let `omarchy-shell shell toggle krux.docker` drive the card from a hotkey.
+  // open, close and opened let `omarchy-shell shell toggle krqqn.docker-status` drive the card from a hotkey.
   readonly property bool opened: popupOpen
 
   function open() {
@@ -86,7 +86,7 @@ BarWidget {
   // Docker names are [a-zA-Z0-9][a-zA-Z0-9_.-]*; anything else never reaches a shell.
   function openLogs(name) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) {
-      console.warn("krux.docker: refusing to open logs for an unexpected container name")
+      console.warn("krqqn.docker-status: refusing to open logs for an unexpected container name")
       return
     }
     // A stopped container's log ends at once, so hold the window until a key is pressed.
@@ -156,7 +156,7 @@ BarWidget {
     onExited: function(exitCode) {
       root.available = exitCode === 0
       if (exitCode !== 0) {
-        console.warn("krux.docker: docker ps exited with", exitCode)
+        console.warn("krqqn.docker-status: docker ps exited with", exitCode)
         root.containers = []
       } else {
         root.parseListing(listOut.text)
@@ -187,7 +187,7 @@ BarWidget {
     onExited: function(exitCode) {
       // Turning the counts off stops the stream on purpose; that is not an outage.
       if (!root.showStatus) return
-      console.warn("krux.docker: docker events exited with", exitCode, "- retrying")
+      console.warn("krqqn.docker-status: docker events exited with", exitCode, "- retrying")
       root.available = false
       root.containers = []
       retry.start()
@@ -199,7 +199,7 @@ BarWidget {
     path: Commons.Color.currentThemePath + "/colors.toml"
     onLoaded: root.applyThemeColors(themeColors.text())
     onLoadFailed: function(error) {
-      console.warn("krux.docker: could not read theme colors:", error)
+      console.warn("krqqn.docker-status: could not read theme colors:", error)
       root.upColor = Commons.Color.accent
     }
   }
@@ -228,7 +228,7 @@ BarWidget {
   }
 
   ShellIpc {
-    target: "krux.docker"
+    target: "krqqn.docker-status"
 
     function open(): void { root.open() }
     function close(): void { root.close() }

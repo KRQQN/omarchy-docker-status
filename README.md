@@ -11,7 +11,7 @@ A bar widget for the [Omarchy](https://omarchy.org) shell that shows your Docker
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/KRQQN/krux.docker.git --enable
+omarchy plugin add https://github.com/KRQQN/krqqn.docker-status.git --enable
 ```
 
 ## Hotkey
@@ -19,7 +19,7 @@ omarchy plugin add https://github.com/KRQQN/krux.docker.git --enable
 Add this to `~/.config/hypr/bindings.lua` to open the card from the keyboard:
 
 ```lua
-o.bind("SUPER + ALT + D", "Docker containers", { panel = "krux.docker" })
+o.bind("SUPER + ALT + D", "Docker containers", { panel = "krqqn.docker-status" })
 ```
 
 In the card:

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "krux.docker",
+  "id": "krqqn.docker-status",
   "name": "Docker",
   "version": "1.0.0",
-  "author": "krux",
+  "author": "krqqn",
   "description": "Shows Docker container status in the bar",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "BarWidget.qml" },
