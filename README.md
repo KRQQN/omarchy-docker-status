@@ -31,6 +31,14 @@ In the card:
 | `s` | Toggle the status numbers on the bar |
 | `Esc` | Close |
 
+## Remove
+
+```bash
+omarchy plugin remove krqqn.docker-status
+```
+
+If you added the hotkey, delete its line from `~/.config/hypr/bindings.lua`.
+
 ## Requirements
 
 - The `docker` CLI, usable without sudo (your user in the `docker` group).
