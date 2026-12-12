@@ -12,6 +12,7 @@ BarWidget {
 
   readonly property int maxContainers: 100
   readonly property int maxNameLength: 64
+  readonly property int listTimeoutMs: 10000
 
   property bool available: false
   property var containers: []
@@ -135,7 +136,8 @@ BarWidget {
       var parts = lines[i].split("\t")
       if (parts.length < 3) continue
       rows.push({
-        name: parts[0].slice(0, maxNameLength),
+        // Kept whole: the logs command needs the exact name, and the row elides it for display.
+        name: parts[0],
         state: parts[1].slice(0, 16),
         status: parts[2].slice(0, maxNameLength)
       })
@@ -148,12 +150,16 @@ BarWidget {
 
   Process {
     id: listProc
-    command: ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"]
+    // --last caps the listing at the source, so the collected output stays small however many containers exist.
+    command: ["docker", "ps", "-a", "--last", String(root.maxContainers),
+      "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"]
     stdout: StdioCollector {
       id: listOut
       waitForEnd: true
     }
+    onStarted: listWatchdog.restart()
     onExited: function(exitCode) {
+      listWatchdog.stop()
       root.available = exitCode === 0
       if (exitCode !== 0) {
         console.warn("krqqn.docker-status: docker ps exited with", exitCode)
@@ -218,6 +224,16 @@ BarWidget {
     id: debounce
     interval: 300
     onTriggered: root.refresh()
+  }
+
+  // A hung Docker endpoint would otherwise keep the listing running and every refresh queued forever.
+  Timer {
+    id: listWatchdog
+    interval: root.listTimeoutMs
+    onTriggered: {
+      console.warn("krqqn.docker-status: docker ps timed out, stopping it")
+      listProc.running = false
+    }
   }
 
   // Docker daemon stopped or restarted: reconnect the event stream.

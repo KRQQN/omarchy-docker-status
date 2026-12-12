@@ -41,12 +41,12 @@ If you added the hotkey, delete its line from `~/.config/hypr/bindings.lua`.
 
 ## Requirements
 
-- The `docker` CLI, usable without sudo (your user in the `docker` group).
+- The `docker` CLI, usable by your own user (your user in the `docker` group).
 - `lazydocker` for the right click. Omarchy ships it.
 
 ## What it runs
 
-- `docker ps -a` when the card opens and when a container changes.
+- `docker ps -a --last 100` when the card opens and when a container changes. It is stopped if it hasn't finished within 10 seconds.
 - `docker events`, filtered to container lifecycle and health changes, only while the bar shows the numbers. With the numbers off, nothing runs in the background.
 - `docker logs -f <name>` in a terminal when you open a container's logs. Names are checked against Docker's naming rules and shell-quoted first.
 
